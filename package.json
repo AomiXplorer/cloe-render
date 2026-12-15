@@ -1,0 +1,17 @@
+{
+  "name": "cloe-render",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloe render worker: drives the real TemplateViral editor in Chromium and returns the MP4 that TemplateViral exports.",
+  "type": "module",
+  "main": "server.mjs",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.mjs",
+    "diag": "node scripts/diagnose.mjs",
+    "postinstall": "node scripts/ensure-browser.mjs"
+  },
+  "dependencies": {
+    "playwright": "^1.56.0"
+  }
+}
