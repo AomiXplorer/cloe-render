@@ -22,8 +22,21 @@ const BACKEND_ARGS = {
   swiftshader: ["--use-gl=angle", "--use-angle=swiftshader"],
 };
 
+/**
+ * Mesa's EGL is unpacked into ./gl by scripts/setup-gl.mjs on hosts that ship
+ * Mesa without it (the Pterodactyl Node egg). When it is there, ANGLE-GL uses
+ * llvmpipe instead of silently falling back to SwiftShader, which is what the
+ * TemplateViral engine crashes on.
+ */
+const LOCAL_GL = path.resolve("gl/lib");
+const hasLocalGl = fs.existsSync(path.join(LOCAL_GL, "libEGL.so.1"));
+
 const BACKEND_ENV = {
-  "angle-gl": { LIBGL_ALWAYS_SOFTWARE: "1", GALLIUM_DRIVER: "llvmpipe" },
+  "angle-gl": {
+    LIBGL_ALWAYS_SOFTWARE: "1",
+    GALLIUM_DRIVER: "llvmpipe",
+    ...(hasLocalGl ? { LD_LIBRARY_PATH: `${LOCAL_GL}:/usr/lib/x86_64-linux-gnu`, LIBGL_DRIVERS_PATH: path.join(LOCAL_GL, "dri") } : {}),
+  },
   swiftshader: {},
 };
 
@@ -135,6 +148,10 @@ export async function launchBestBrowser({ force = false } = {}) {
   const error = new Error(`Tidak ada Chromium yang bisa menjalankan WebGL2 (${detail})`);
   error.code = "NO_WEBGL2";
   throw error;
+}
+
+export function localGlAvailable() {
+  return hasLocalGl;
 }
 
 export function activeBackend() {

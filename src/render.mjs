@@ -33,22 +33,32 @@ function withTimeout(promise, ms, onTimeout) {
   ]);
 }
 
-/** Reads the editor's own progress text without blocking on a busy main thread. */
-async function readProgress(page) {
+/**
+ * Reads the editor's own export state. TemplateViral puts the truth in
+ * `#export-fab-title` ("Exporting 42.1%", "Video ready", "Export failed") and
+ * the reason in `#export-status`; both are read with a short timeout because
+ * the main thread is busy while the engine renders.
+ */
+async function readExportState(page) {
   try {
     return await withTimeout(
       page.evaluate(() => {
-        const text = document.body.innerText;
-        const pct = text.match(/(\d{1,3})\s*%/);
-        const failed = /export failed|could not export|export gagal/i.test(text);
-        const done = /export ready|video ready|download video|saved/i.test(text);
-        return { pct: pct ? Number(pct[1]) : null, failed, done };
+        const title = (document.querySelector("#export-fab-title")?.textContent ?? "").trim();
+        const status = (document.querySelector("#export-status")?.textContent ?? "").trim();
+        const pctMatch = title.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+        return {
+          title,
+          status,
+          pct: pctMatch ? Number(pctMatch[1]) : null,
+          ready: /video ready/i.test(title),
+          failed: /export failed/i.test(title) || /failed|could not|error/i.test(status),
+        };
       }),
       4_000,
-      () => new Error("progress read timed out"),
+      () => new Error("export state read timed out"),
     );
   } catch {
-    return { pct: null, failed: false, done: false };
+    return { title: "", status: "", pct: null, ready: false, failed: false };
   }
 }
 
@@ -150,11 +160,26 @@ export async function renderWithTemplateViral(job, hooks) {
     }
 
     onStage("preparing_export", { resolution: job.resolution ?? "default" });
+    // The site renders its engine error in #preview-error. If that is visible,
+    // the export button will stay disabled and the real reason is the engine,
+    // not the photos: say so instead of blaming the upload.
+    const engineState = await page.evaluate(() => {
+      const node = document.querySelector("#preview-error");
+      const visible = node && !node.hidden && (node.offsetParent !== null || getComputedStyle(node).display !== "none");
+      return { visible: Boolean(visible), text: (node?.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 300) };
+    });
+    if (engineState.visible) {
+      throw new RenderError(engineState.text || "Preview engine TemplateViral gagal dimuat.", {
+        code: "ENGINE_UNAVAILABLE",
+        detail: { backend, siteErrors: siteErrors.slice(0, 5) },
+      });
+    }
     const exportButton = page.locator("#export").first();
     if (await exportButton.isDisabled()) {
-      throw new RenderError("Tombol Export TemplateViral masih nonaktif setelah semua foto terisi.", {
-        code: "EXPORT_DISABLED",
-      });
+      throw new RenderError(
+        "Tombol Export TemplateViral masih nonaktif setelah semua foto terisi. Biasanya karena preview engine gagal dimuat di server.",
+        { code: "EXPORT_DISABLED", detail: { backend, siteErrors: siteErrors.slice(0, 5) } },
+      );
     }
     await exportButton.click({ force: true });
 
@@ -171,6 +196,7 @@ export async function renderWithTemplateViral(job, hooks) {
     onStage("rendering", { backend });
     const started = Date.now();
     let lastPct = 0;
+    let lastStatus = "";
     const deadline = started + config.jobTimeoutMs;
 
     while (Date.now() < deadline) {
@@ -180,15 +206,24 @@ export async function renderWithTemplateViral(job, hooks) {
         new Promise((resolve) => setTimeout(() => resolve("tick"), 4_000)),
       ]);
       if (settled === "download") break;
-      const progress = await readProgress(page);
-      if (progress.pct !== null && progress.pct > lastPct) {
-        lastPct = progress.pct;
-        onProgress(0.25 + Math.min(progress.pct / 100, 1) * 0.7);
+      const state = await readExportState(page);
+      if (state.status && state.status !== lastStatus) {
+        lastStatus = state.status;
+        onStage("rendering", { note: state.status.slice(0, 160) });
       }
-      if (progress.failed) {
-        throw new RenderError("Engine TemplateViral melaporkan export gagal.", {
+      if (state.pct !== null && state.pct > lastPct) {
+        lastPct = state.pct;
+        onProgress(0.25 + Math.min(state.pct / 100, 1) * 0.7);
+      }
+      if (state.ready && !download) {
+        // The site clicks its own download link on desktop; give it a moment.
+        await new Promise((resolve) => setTimeout(resolve, 5_000));
+        if (download) break;
+      }
+      if (state.failed) {
+        throw new RenderError(state.status || "Engine TemplateViral melaporkan export gagal.", {
           code: "EXPORT_FAILED",
-          detail: { siteErrors: siteErrors.slice(0, 5) },
+          detail: { status: state.status, siteErrors: siteErrors.slice(0, 5) },
         });
       }
     }

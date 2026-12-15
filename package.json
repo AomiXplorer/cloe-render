@@ -5,11 +5,21 @@
   "description": "Cloe render worker: drives the real TemplateViral editor in Chromium and returns the MP4 that TemplateViral exports.",
   "type": "module",
   "main": "server.mjs",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node server.mjs",
-    "diag": "node scripts/diagnose.mjs",
-    "postinstall": "node scripts/ensure-browser.mjs"
+    "boot": "mkdir -p data && node server.mjs >> data/boot.log 2>&1",
+    "setup": "npx playwright install chromium",
+    "diag": "mkdir -p data && node scripts/diagnose.mjs > data/diag.json 2> data/diag.err; echo done",
+    "postinstall": "node scripts/ensure-browser.mjs",
+    "probe": "mkdir -p data; { echo '== df =='; df -h; echo '== du =='; du -sh node_modules .cache 2>/dev/null; echo '== tmp =='; ls -ld /tmp; df -h /tmp; echo '== mem =='; free -m; echo '== libs =='; for l in libnss3.so libnspr4.so libatk-1.0.so.0 libatk-bridge-2.0.so.0 libcups.so.2 libdrm.so.2 libgbm.so.1 libasound.so.2 libxkbcommon.so.0 libatspi.so.0 libXcomposite.so.1 libXdamage.so.1 libXfixes.so.3 libXrandr.so.2 libpango-1.0.so.0 libcairo.so.2 libGL.so.1 libEGL.so.1 libGLX.so.0; do printf '%s ' \\\"$l\\\"; (ldconfig -p | grep -c \\\"$l\\\") ; done; echo '== mesa =='; ls /usr/lib/x86_64-linux-gnu/dri 2>/dev/null | head; } > data/probe.txt 2>&1; echo done",
+    "libs": "mkdir -p data; { echo '== glibc =='; ldd --version | head -1; echo '== egl/gl/vulkan =='; ls -la /usr/lib/x86_64-linux-gnu/ 2>/dev/null | grep -Ei 'libegl|libgl|vulkan|lvp|gbm|osmesa' ; echo '== dri =='; ls /usr/lib/x86_64-linux-gnu/dri 2>/dev/null; echo '== xvfb =='; which Xvfb xvfb-run 2>/dev/null || echo none; echo '== apt =='; which apt-get apt 2>/dev/null || echo none; echo '== user =='; id; } > data/libs.txt 2>&1; echo done",
+    "glprobe": "node scripts/glprobe.mjs > data/glprobe.out 2>data/glprobe.err; echo done",
+    "libs2": "mkdir -p data; { echo '== icd =='; ls -la /usr/share/vulkan/icd.d/ 2>/dev/null; echo '== dpkg-deb =='; which dpkg-deb; echo '== writable home =='; touch /home/container/.w && echo home-writable; } > data/libs2.txt 2>&1; echo done",
+    "setupgl": "node scripts/setup-gl.mjs > data/setup-gl.out 2>&1; echo done",
+    "glprobe2": "node scripts/glprobe.mjs > data/glprobe.out 2>data/glprobe.err; echo done"
   },
   "dependencies": {
     "playwright": "^1.56.0"

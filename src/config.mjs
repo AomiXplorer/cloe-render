@@ -2,7 +2,31 @@
  * One place for every tunable. Nothing here is secret by itself: the secrets
  * (RENDER_API_KEY) are read from the environment and never logged or echoed.
  */
+import fs from "node:fs";
 import path from "node:path";
+
+/**
+ * Reads `.env` next to the project when the host has no panel field for a
+ * secret (Pterodactyl's Node egg does not). Real environment variables always
+ * win, and the file is never committed.
+ */
+function loadDotEnv() {
+  try {
+    const file = path.resolve(".env");
+    if (!fs.existsSync(file)) return;
+    for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+      const match = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/i);
+      if (!match) continue;
+      const [, key, rawValue] = match;
+      if (process.env[key] !== undefined) continue;
+      process.env[key] = rawValue.replace(/^["']|["']$/g, "");
+    }
+  } catch {
+    /* a broken .env must not stop the service from starting */
+  }
+}
+
+loadDotEnv();
 
 const int = (value, fallback) => {
   const n = Number.parseInt(String(value ?? ""), 10);

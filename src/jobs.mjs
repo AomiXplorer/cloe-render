@@ -115,7 +115,7 @@ export function failJob(job, error) {
   job.updatedAt = job.finishedAt;
   job.error = {
     code: error?.code ?? "RENDER_FAILED",
-    message: String(error?.message ?? error).slice(0, 600),
+    message: (typeof error?.message === "string" ? error.message : JSON.stringify(error?.message ?? error ?? "Gagal")).slice(0, 600),
     detail: error?.detail ?? null,
   };
   job.expiresAt = job.finishedAt + Math.min(config.resultTtlMs, 60 * 60_000);

@@ -12,10 +12,10 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { pipeline } from "node:stream/promises";
-import { config, isConfigured } from "./config.mjs";
-import { log } from "./logger.mjs";
-import { createBucketStore, safeEqual } from "./limits.mjs";
-import { InputError, parseJobBody } from "./validate.mjs";
+import { config, isConfigured } from "./src/config.mjs";
+import { log } from "./src/logger.mjs";
+import { createBucketStore, safeEqual } from "./src/limits.mjs";
+import { InputError, parseJobBody } from "./src/validate.mjs";
 import {
   authorize,
   findIdempotent,
@@ -29,11 +29,12 @@ import {
   setStatus,
   stats,
   sweepExpired,
-} from "./jobs.mjs";
-import { cancel, enqueue, queueDepth } from "./queue.mjs";
-import { renderWithTemplateViral } from "./render.mjs";
-import { diagnose } from "./diagnostics.mjs";
-import { activeBackend, resolveChrome } from "./browser.mjs";
+} from "./src/jobs.mjs";
+import { cancel, enqueue, queueDepth } from "./src/queue.mjs";
+import { renderWithTemplateViral } from "./src/render.mjs";
+import { diagnose } from "./src/diagnostics.mjs";
+import { activeBackend, resolveChrome } from "./src/browser.mjs";
+import { spawn } from "node:child_process";
 
 const jobLimiter = createBucketStore({ capacity: config.rlJobCapacity, refillPerSecond: config.rlJobRefillPerSec });
 const readLimiter = createBucketStore({ capacity: config.rlReadCapacity, refillPerSecond: config.rlReadRefillPerSec });
@@ -262,12 +263,37 @@ async function main() {
   }, 10 * 60_000);
   sweeper.unref?.();
 
+  void ensureChromium();
+
   // Touch the jobs root once so a permission problem is reported at boot.
   try {
     await fsp.mkdir(path.join(config.dataDir, "jobs"), { recursive: true });
   } catch (error) {
     log.error("data_dir.unwritable", { message: String(error?.message ?? error) });
   }
+}
+
+/**
+ * Chromium is installed at boot, not at install time: a panel restart during a
+ * 150 MB download must not leave the service dead. Progress lands in
+ * data/browser.log so the panel console (or the file manager) can show it.
+ */
+async function ensureChromium() {
+  const chrome = resolveChrome();
+  if (chrome.exists) {
+    log.info("browser.present", { path: chrome.path, source: chrome.source });
+    return;
+  }
+  log.warn("browser.missing", { hint: "Mengunduh Chromium untuk Playwright di latar belakang." });
+  const out = fs.createWriteStream(path.join(config.dataDir, "browser.log"), { flags: "a" });
+  const child = spawn("npx", ["playwright", "install", "chromium"], { env: process.env });
+  child.stdout.pipe(out);
+  child.stderr.pipe(out);
+  child.on("exit", (code) => {
+    const after = resolveChrome();
+    log.info("browser.install_finished", { code, exists: after.exists, path: after.path });
+  });
+  child.on("error", (error) => log.error("browser.install_failed", { message: String(error?.message ?? error) }));
 }
 
 const shutdown = async (signal) => {
