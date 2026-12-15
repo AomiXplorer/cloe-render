@@ -88,7 +88,13 @@ async function runJob(job, runner) {
     await removeUploads(job.id);
   } catch (error) {
     const code = error?.code ?? (controller.signal.aborted ? "TIMEOUT" : "RENDER_FAILED");
-    failJob(job, { ...error, code });
+    // An Error's `message` is not enumerable, so it is copied explicitly.
+    failJob(job, {
+      name: error?.name ?? "Error",
+      message: typeof error?.message === "string" ? error.message : String(error),
+      code,
+      detail: error?.detail ?? null,
+    });
     logCtx.error("job.failed", { code, message: String(error?.message ?? error), detail: error?.detail ?? null });
     await removeUploads(job.id);
   } finally {
